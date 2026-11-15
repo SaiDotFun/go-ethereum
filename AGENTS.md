@@ -6,14 +6,14 @@ You'll sometimes need to reference files within this directory context I share
 between multiple AI agents. Markdown files within this directory are safe to
 read and edit. 
 ```
-/home/realu/ki/boku/epics/epic-evm
+/home/realu/boku/epics/epic-evm
 ```
 
 ## Nibiru EVM Codebase
 
 The full repo is here:
 ```bash
-$HOME/ki/nibi-chain
+~/nibi-chain
 ```
 
 The most important parts are 
