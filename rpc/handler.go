@@ -52,6 +52,7 @@ import (
 //		h.removeRequestOp(op) // timeout, etc.
 //	}
 type handler struct {
+	observe              func(method string, code int, elapsed time.Duration)
 	reg                  *serviceRegistry
 	unsubscribeCb        *callback
 	idgen                func() ID                      // subscription ID generator
@@ -171,6 +172,9 @@ func (b *batchCallBuffer) doWrite(ctx context.Context, conn jsonWriter, isErrorR
 func (h *handler) handleBatch(msgs []*jsonrpcMessage) {
 	// Emit error response for empty batches:
 	if len(msgs) == 0 {
+		if h.observe != nil {
+			h.observe("", -32600, 0)
+		}
 		h.startCallProc(func(cp *callProc) {
 			resp := errorMessage(&invalidRequestError{"empty batch"})
 			h.conn.writeJSON(cp.ctx, resp, true)
@@ -251,6 +255,9 @@ func (h *handler) handleBatch(msgs []*jsonrpcMessage) {
 }
 
 func (h *handler) respondWithBatchTooLarge(cp *callProc, batch []*jsonrpcMessage) {
+	if h.observe != nil {
+		h.observe("", -32600, 0)
+	}
 	resp := errorMessage(&invalidRequestError{errMsgBatchTooLarge})
 	// Find the first call and add its "id" field to the error.
 	// This is the best we can do, given that the protocol doesn't have a way
@@ -465,12 +472,14 @@ func (h *handler) handleCallMsg(ctx *callProc, msg *jsonrpcMessage) *jsonrpcMess
 	start := time.Now()
 	switch {
 	case msg.isNotification():
-		h.handleCall(ctx, msg)
+		resp := h.handleCall(ctx, msg)
+		h.observeResponse(msg.Method, resp, start)
 		h.log.Debug("Served "+msg.Method, "duration", time.Since(start))
 		return nil
 
 	case msg.isCall():
 		resp := h.handleCall(ctx, msg)
+		h.observeResponse(msg.Method, resp, start)
 		var logctx []any
 		logctx = append(logctx, "reqid", idForLog{msg.ID}, "duration", time.Since(start))
 		if resp.Error != nil {
@@ -485,11 +494,28 @@ func (h *handler) handleCallMsg(ctx *callProc, msg *jsonrpcMessage) *jsonrpcMess
 		return resp
 
 	case msg.hasValidID():
+		if h.observe != nil {
+			h.observe("", -32600, 0)
+		}
 		return msg.errorResponse(&invalidRequestError{"invalid request"})
 
 	default:
+		if h.observe != nil {
+			h.observe("", -32600, 0)
+		}
 		return errorMessage(&invalidRequestError{"invalid request"})
 	}
+}
+
+func (h *handler) observeResponse(method string, response *jsonrpcMessage, start time.Time) {
+	if h.observe == nil {
+		return
+	}
+	code := 0
+	if response.Error != nil {
+		code = response.Error.Code
+	}
+	h.observe(method, code, time.Since(start))
 }
 
 // handleCall processes method calls.
