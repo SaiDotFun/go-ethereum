@@ -54,6 +54,7 @@ type Server struct {
 	batchItemLimit     int
 	batchResponseLimit int
 	httpBodyLimit      int
+	httpObserver       func(method string, code int, elapsed time.Duration)
 }
 
 // NewServer creates a new server instance with no registered handlers.
@@ -87,6 +88,26 @@ func (s *Server) SetBatchLimits(itemLimit, maxResponseSize int) {
 // This method should be called before processing any requests via ServeHTTP.
 func (s *Server) SetHTTPBodyLimit(limit int) {
 	s.httpBodyLimit = limit
+}
+
+// SetHTTPObserver observes decoded HTTP calls and notifications. An empty
+// method denotes an invalid envelope. Set it before serving requests.
+func (s *Server) SetHTTPObserver(observer func(method string, code int, elapsed time.Duration)) {
+	s.httpObserver = observer
+}
+
+// RegisteredMethods returns the names of the server's ordinary RPC methods.
+func (s *Server) RegisteredMethods() []string {
+	s.services.mu.Lock()
+	defer s.services.mu.Unlock()
+
+	var methods []string
+	for namespace, service := range s.services.services {
+		for name := range service.callbacks {
+			methods = append(methods, namespace+serviceMethodSeparator+name)
+		}
+	}
+	return methods
 }
 
 // RegisterName creates a service for the given receiver type under the given name. When no
@@ -149,11 +170,15 @@ func (s *Server) serveSingleRequest(ctx context.Context, codec ServerCodec) {
 
 	h := newHandler(ctx, codec, s.idgen, &s.services, s.batchItemLimit, s.batchResponseLimit)
 	h.allowSubscribe = false
+	h.observe = s.httpObserver
 	defer h.close(io.EOF, nil)
 
 	reqs, batch, err := codec.readBatch()
 	if err != nil {
 		if msg := messageForReadError(err); msg != "" {
+			if h.observe != nil {
+				h.observe("", -32700, 0)
+			}
 			resp := errorMessage(&invalidMessageError{msg})
 			codec.writeJSON(ctx, resp, true)
 		}
